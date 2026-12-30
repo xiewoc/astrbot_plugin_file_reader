@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Dict
 
 from astrbot.core.agent.message import TextPart
+from .file_reader_tools import build_file_reader_tools
 from .document_errors import (
     DependencyMissingError, FileReaderError, FileTooLargeError, OcrError, ResourceLimitError,
     UnsupportedFileError,
@@ -45,7 +46,7 @@ def _consume_future_exception(future: asyncio.Future) -> None:
 
 
 @register("astrbot_plugin_file_reader", "xiewoc",
-          "一个将文件内容传给llm的插件", "1.0.9",
+          "一个将文件内容传给llm的插件", "1.1.0",
           "https://github.com/xiewoc/astrbot_plugin_file_reader")
 class astrbot_plugin_file_reader(Star):
     """Read files on upload, but invoke the LLM only for file-related questions."""
@@ -67,6 +68,8 @@ class astrbot_plugin_file_reader(Star):
         self._inflight_parses: dict[tuple[str, str], asyncio.Future] = {}
         self._sweeper = None
         self.reading_history = []
+        if context is not None and hasattr(context, "add_llm_tools"):
+            context.add_llm_tools(*build_file_reader_tools(self))
 
     async def _sweep_periodically(self):
         while True:
