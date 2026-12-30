@@ -214,6 +214,18 @@ class LLMToolTests(unittest.TestCase):
         relisted = self._call("file_reader_list_files")
         self.assertIn(report_selector, relisted)
 
+    def test_empty_digest_selector_is_documented_and_resolvable(self):
+        doc = self.plugin.cache.resolve_named.__doc__ or ""
+        self.assertIn("complete bare reserved selectors first", doc)
+        self.assertIn("quoted display form", doc)
+        self.assertIn("unquoted complete ``#doc-...`` token is a selector", doc)
+        self.assertTrue(self.plugin.cache.add(
+            self.scope, filename="empty-digest.txt", digest="", text="EMPTY_DIGEST_BODY", truncated=False,
+        ))
+        listed = self._call("file_reader_list_files")
+        self.assertRegex(listed, r'"empty-digest\.txt" \[选择器 #doc-x\]')
+        result = self._call("file_reader_read_file", filename="#doc-x")
+        self.assertIn("EMPTY_DIGEST_BODY", result)
     def test_selectors_take_precedence_and_quoted_literal_names_stay_distinct(self):
         listed = self._call("file_reader_list_files")
         notes_selector = re.findall(r"\[选择器 (#doc-[0-9a-f]{64})\]", listed)[1]
