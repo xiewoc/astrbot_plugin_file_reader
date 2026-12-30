@@ -213,7 +213,7 @@ class SessionFileCache:
         self._entries.clear()
 
 
-_UNSAFE_FILENAME_UNICODE = re.compile(r"[\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_UNSAFE_FILENAME_UNICODE = re.compile(r"[\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 def quote_filename(filename: str) -> str:
