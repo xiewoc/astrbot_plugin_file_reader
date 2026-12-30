@@ -1,6 +1,6 @@
 name: astrbot_plugin_file_reader
 desc: 一个将文件内容传给llm的插件
 help: 上传文件后用 /readfiles 查看本会话缓存；提及文件名才读取内容，扫描 PDF 可按配置选择 VLM（vLLM / AstrBot 供应商）或 Paddle OCR 转写
-version: v1.1.2
+version: v1.1.3
 author: xiewoc 
 repo: https://github.com/xiewoc/astrbot_plugin_file_reader

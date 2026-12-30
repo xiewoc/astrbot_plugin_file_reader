@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 import tempfile
 import time
@@ -28,6 +29,10 @@ class LLMToolTests(unittest.TestCase):
     def setUpClass(cls):
         cls.main = _load_plugin()
 
+    @staticmethod
+    def _digest(label: str) -> str:
+        return hashlib.sha256(label.encode("utf-8")).hexdigest()
+
     def setUp(self):
         self.event = FakeEvent("group-tools", "user-1")
         self.context = ToolContext()
@@ -35,13 +40,13 @@ class LLMToolTests(unittest.TestCase):
         self.scope = self.main.make_scope(self.event)
         self.tools = {tool.name: tool for tool in self.context.tools}
         self.plugin.cache.add(
-            self.scope, filename="Report Alpha.pdf", digest="alpha",
+            self.scope, filename="Report Alpha.pdf", digest=self._digest("alpha"),
             text=("FAR_BEFORE_SENTINEL " + "a" * 420 + " Introduction. Attention is all you need."
                   "\nSecond line about transformers. " + "b" * 620 + " FAR_AFTER_SENTINEL"),
             truncated=False,
         )
         self.plugin.cache.add(
-            self.scope, filename="notes.txt", digest="notes",
+            self.scope, filename="notes.txt", digest=self._digest("notes"),
             text="BEGIN " + "x" * 6500 + " END_MARKER", truncated=False,
         )
 
@@ -51,7 +56,7 @@ class LLMToolTests(unittest.TestCase):
 
     def _add(self, filename, digest, text, *, truncated=False):
         self.assertTrue(self.plugin.cache.add(
-            self.scope, filename=filename, digest=digest, text=text, truncated=truncated,
+            self.scope, filename=filename, digest=self._digest(digest), text=text, truncated=truncated,
         ))
 
     def test_tools_are_functiontool_dataclasses_registered_once(self):
@@ -71,7 +76,7 @@ class LLMToolTests(unittest.TestCase):
         result = self._call("file_reader_list_files")
         self.assertIn("Report Alpha.pdf", result)
         self.assertIn("notes.txt", result)
-        self.assertRegex(result, r'2\. "notes\.txt" \[选择器 #[0-9a-f]{12}\]')
+        self.assertRegex(result, r'2\. "notes\.txt" \[选择器 #doc-[0-9a-f]{64}\]')
         other = FakeEvent("group-other", "user-2")
         isolated = self._call("file_reader_list_files", event=other)
         self.assertIn("没有已缓存", isolated)
@@ -122,7 +127,7 @@ class LLMToolTests(unittest.TestCase):
         self._add("dup.txt", "dup1", "FIRST_UNIQUE_TOKEN one")
         self._add("dup.txt", "dup2", "SECOND_UNIQUE_TOKEN two")
         listed = self._call("file_reader_list_files")
-        selectors = re.findall(r"\[选择器 (#[0-9a-f]{12})\]", listed)
+        selectors = re.findall(r"\[选择器 (#doc-[0-9a-f]{64})\]", listed)
         self.assertEqual(len(selectors), 4)
         first_selector, second_selector = selectors[2], selectors[3]
         ambiguous = self._call("file_reader_read_file", filename="dup.txt")
@@ -141,7 +146,7 @@ class LLMToolTests(unittest.TestCase):
         self.assertIn("没有找到", wrong_search)
         second_search = self._call("file_reader_search", filename=second_selector, query="SECOND_UNIQUE_TOKEN")
         self.assertIn("SECOND_UNIQUE_TOKEN", second_search)
-        invalid_selector = self._call("file_reader_read_file", filename="#000000000000")
+        invalid_selector = self._call("file_reader_read_file", filename="#doc-" + "0" * 64)
         self.assertIn("没有匹配", invalid_selector)
 
     def test_escaped_display_filename_from_list_is_accepted(self):
@@ -195,12 +200,12 @@ class LLMToolTests(unittest.TestCase):
 
     def test_selector_stays_bound_to_same_document_when_cache_order_changes(self):
         listed = self._call("file_reader_list_files")
-        match = re.search(r'"Report Alpha.pdf" \[选择器 (#[0-9a-f]{12})\]', listed)
+        match = re.search(r'"Report Alpha.pdf" \[选择器 (#doc-[0-9a-f]{64})\]', listed)
         self.assertIsNotNone(match)
         report_selector = match.group(1)
         self._add("new-first.txt", "new-first", "NEW_FILE_BODY")
         self.assertTrue(self.plugin.cache.refresh_existing(
-            self.scope, digest="alpha", filename="Report Alpha.pdf", received_at=time.monotonic() + 100,
+            self.scope, digest=self._digest("alpha"), filename="Report Alpha.pdf", received_at=time.monotonic() + 100,
         ))
         self.assertEqual(self.plugin.cache.list(self.scope)[0].filename, "notes.txt")
         read = self._call("file_reader_read_file", filename=report_selector)
@@ -209,17 +214,27 @@ class LLMToolTests(unittest.TestCase):
         relisted = self._call("file_reader_list_files")
         self.assertIn(report_selector, relisted)
 
-    def test_exact_filename_takes_precedence_over_selector_like_names(self):
+    def test_selectors_take_precedence_and_quoted_literal_names_stay_distinct(self):
         listed = self._call("file_reader_list_files")
-        notes_selector = re.findall(r"\[选择器 (#[0-9a-f]{12})\]", listed)[1]
+        notes_selector = re.findall(r"\[选择器 (#doc-[0-9a-f]{64})\]", listed)[1]
+        # A quoted selector-shaped name that does not exist is a literal miss, not a selector fallback.
+        absent_literal = self._call("file_reader_read_file", filename=self.main.quote_filename(notes_selector))
+        self.assertIn("没有匹配", absent_literal)
         self._add("#2", "hash-short", "HASH_NAME_BODY")
         self._add(notes_selector, "hash-long", "EXACT_SELECTOR_NAME_BODY")
         numeric = self._call("file_reader_read_file", filename="#2")
         self.assertIn("HASH_NAME_BODY", numeric)
-        self.assertNotIn("Attention is all you need", numeric)
-        exact_selector_like = self._call("file_reader_read_file", filename=notes_selector)
-        self.assertIn("EXACT_SELECTOR_NAME_BODY", exact_selector_like)
-        self.assertNotIn("BEGIN", exact_selector_like)
+        by_selector = self._call("file_reader_read_file", filename=notes_selector)
+        self.assertIn("BEGIN", by_selector)
+        self.assertNotIn("EXACT_SELECTOR_NAME_BODY", by_selector)
+        display = self.main.quote_filename(notes_selector)
+        by_literal_display = self._call("file_reader_read_file", filename=display)
+        self.assertIn("EXACT_SELECTOR_NAME_BODY", by_literal_display)
+        self.assertNotIn("BEGIN", by_literal_display)
+        selector_search = self._call("file_reader_search", filename=notes_selector, query="EXACT_SELECTOR_NAME_BODY")
+        self.assertIn("没有找到", selector_search)
+        literal_search = self._call("file_reader_search", filename=display, query="EXACT_SELECTOR_NAME_BODY")
+        self.assertIn("EXACT_SELECTOR_NAME_BODY", literal_search)
 
     def test_deeply_nested_json_like_filename_is_handled_as_no_match(self):
         nested = "[" * 2000 + "]" * 2000
@@ -254,6 +269,27 @@ class LLMToolTests(unittest.TestCase):
         self.assertEqual(self.plugin.successful_parse_count(f"bounded-scope-{limit + 19}"), 1)
         self.assertEqual(self.plugin.successful_parse_count("bounded-scope-0"), 0)
 
+    def test_selector_queries_refresh_lru_and_injective_digest_identity(self):
+        fresh = self.main.astrbot_plugin_file_reader(context=None)
+        limit = self.main._MAX_SCOPE_PARSE_COUNTS
+        for index in range(limit):
+            fresh.record_successful_parse(f"lru-scope-{index}")
+        self.assertEqual(fresh.successful_parse_count("lru-scope-0"), 1)
+        fresh.record_successful_parse("overflow-scope")
+        self.assertEqual(fresh.successful_parse_count("lru-scope-0"), 1)
+        self.assertEqual(fresh.successful_parse_count("lru-scope-1"), 0)
+        scope = self.main.make_scope(self.event)
+        digest_a = "a" * 16 + "1" * 48
+        digest_b = "a" * 16 + "2" * 48
+        fresh.cache.add(scope, filename="col-a.txt", digest=digest_a, text="DOCUMENT_A", truncated=False)
+        fresh.cache.add(scope, filename="col-b.txt", digest=digest_b, text="DOCUMENT_B", truncated=False)
+        from_names = {"col-a.txt": "#doc-" + digest_a, "col-b.txt": "#doc-" + digest_b}
+        listed = [doc for doc in fresh.cache.list(scope)]
+        self.assertEqual({doc.filename for doc in listed}, set(from_names))
+        self.assertNotEqual(from_names["col-a.txt"], from_names["col-b.txt"])
+        selected, ambiguous = fresh.cache.resolve_named(scope, from_names["col-a.txt"])
+        self.assertFalse(ambiguous)
+        self.assertEqual([doc.text for doc in selected], ["DOCUMENT_A"])
     def test_successful_process_file_path_increments_scoped_status_count(self):
         self.plugin.file_reader.ocr_client = None
         with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1]) as tmp:
@@ -271,7 +307,7 @@ class LLMToolTests(unittest.TestCase):
         client = self.main.OpenAIVisionVLMClient("http://127.0.0.1:8000/v1", api_key="must-not-appear", model="PaddleOCR-VL-1.8")
         self.plugin.file_reader.ocr_client = client
         other_scope = self.main.make_scope(FakeEvent("group-secret", "user-9"))
-        self.plugin.cache.add(other_scope, filename="OTHER_CHAT_SECRET.txt", digest="other", text="hidden", truncated=False)
+        self.plugin.cache.add(other_scope, filename="OTHER_CHAT_SECRET.txt", digest=self._digest("other"), text="hidden", truncated=False)
         for _ in range(55):
             self.plugin.record_successful_parse(self.scope)
         for _ in range(7):
