@@ -63,7 +63,26 @@ export PATH="$HOME/.local/bin:$PATH" # FlashInfer JIT 需要 ninja；缺失时 u
 
 #### OCR 走 Paddle 完整流水线
 
-`ocr_engine=paddle` 使用官方 PaddleOCR 3.8.0（`PaddleOCR-VL-1.8` 流水线，PP-DocLayoutV4 + VLM）的独立服务：<https://www.paddleocr.ai/latest/version3.x/algorithm/PaddleOCR-VL/PaddleOCR-VL-1.8.html>。该模式下插件发送 PDF 的 Base64（`fileType:0`）并读取每页 `markdown.text`。注意：Paddle 原生 `paddle_dynamic` 后端在本机 WSL 实测落在 CPU 单核、30 分钟都未完成，不适合作为实际服务；若要 Paddle 完整流水线也应使用其 vLLM 后端/官方 Compose，或者直接选本文默认的 `vlm` 模式。
+`ocr_engine=paddle` 使用官方 PaddleOCR 3.8.0（`PaddleOCR-VL-1.8` 流水线，PP-DocLayoutV4 + VLM）的独立服务：<https://www.paddleocr.ai/latest/version3.x/algorithm/PaddleOCR-VL/PaddleOCR-VL-1.8.html>。该模式下插件发送 PDF 的 Base64（`fileType:0`）并读取每页 `markdown.text`。
+
+**本机真实延迟与可用性实测（2026-12-30）**
+
+- 环境：WSL2 Ubuntu 24.04，NVIDIA GeForce RTX 4080 Laptop GPU（12 GiB，驱动 621.47），`paddlepaddle-gpu 3.2.1`、`paddleocr 3.8.0`、`paddlex 3.8.0`。
+- 推理：真实 `PaddleOCRVL(pipeline_version="v1.8", device="gpu:0")`，PP-DocLayoutV4 版面分析在本机 GPU 执行，VLM 识别通过 `vl_rec_backend="vllm-server"` 发给已运行的 vLLM 0.24.0（`PaddleOCR-VL-1.8`，BF16、`max-model-len=8192`）。
+- 接口：测试实例用本地 HTTP 桥接层把真实流水线的逐页结果按 `/layout-parsing` 协议返回给插件的真实 `PaddleOCRVLClient`；插件未改 protocol。通用 vLLM 0.24 会拒绝 PaddleX 3.8 附加的可选 `mm_processor_kwargs`（`min_pixels`/`max_pixels`），因此桥接层在测试时去掉了该可选字段；官方配套 genai vLLM 服务不需要此适配。**这不是官方 Docker Compose/HPS 整套镜像的压测，数据用于确认单机真实推理可用性和延迟量级。**
+
+| 场景 | 插件端到端耗时 | 服务内部推理耗时 | 结果 |
+| --- | ---: | ---: | --- |
+| PaddleOCR 流水线初始化至监听 `18080`（不含 vLLM 启动） | 约 7.0 秒 | — | 就绪；`GET /health` 返回 `PaddleOCR-VL-1.8` |
+| 1 页文字扫描探针，服务就绪后的首次请求（含 GPU 预热） | **4.613 秒** | 4.236 秒 | 成功；输出 317 字符（含文件元信息），正确识别全部 4 行文字，后端标签 `PaddleOCR-VL-1.8 OCR (Markdown)` |
+| 同一单页，热态第 1 次 | **1.382 秒** | 1.081 秒 | 成功；输出 317 字符 |
+| 同一单页，热态第 2 次 | **1.360 秒** | 1.073 秒 | 成功；输出 317 字符 |
+| 15 页扫描论文 `1706.03762v7_扫描版.pdf`（5.27 MB），热态整份流水线 | **157.786 秒**（约 **10.5 秒/页**） | 157.360 秒 | 成功；服务返回 15 页共 62,598 字符 Markdown，插件按 40,000 字符截断，最终 40,265 字符；正确识别标题、作者、摘要等正文 |
+
+- 对比：同一份 15 页论文走插件默认 `vlm` 模式直连 vLLM OpenAI 接口此前实测约 **119 秒**；Paddle 完整流水线约慢 **39 秒**（约 33%），额外时间来自本地版面分析、区域切分及逐块识别调度。
+- 资源：15 页服务内部推理期间整卡显存占用约 **11.6 GiB / 12 GiB**（含常驻 vLLM 与版面模型），GPU 利用率出现 **100%**，功耗最高采样约 **55.65 W**；推理结束后降至约 10.2 W。12 GiB 笔记本 GPU 可用，但余量较小，正式部署建议留出更多显存或按官方 HPS 拆分服务。
+- 冷文档说明：一次整份请求在首次流水线调度下服务端耗时 173.44 秒，但当时的基准客户端包装在 120 秒处主动断开，未收到完整响应；随后在热态重跑完整收到响应（上表 157.786 秒）。插件本身 `paddle_timeout_seconds` 默认 1800 秒，并未在 120 秒超时。
+- 历史限制：Paddle 原生 `paddle_dynamic` 本地 VLM 后端在本机 WSL 落在 CPU、30 分钟未完成，不可作为实际服务；Paddle 模式应使用独立 vLLM 后端（如上实测）或官方配套部署，默认仍推荐更轻的 `vlm` 模式。
 
 - 每份 PDF 只启动一个受限 worker：同一进程内逐页提取文字，若 VLM 模式存在空白页，再用 `pypdfium2` + Pillow 仅渲染这些空白页并随结果返回；随后 worker 退出。模型推理在外部 HTTP/供应商服务，VLM 客户端只接收已渲染图片列表并按 `vlm_concurrency` 并发请求。OCR/VLM 结果逐页合并后进入会话缓存，相同附件不会重复调用。HTTP 状态、超时、无效响应、空文本、渲染/供应商错误都转为带固定 `reason` 的 `OcrError` 并安全失败，不写缓存。
 - 配置优先级为 **AstrBot 配置 > 环境变量 > 代码默认值**。配置中缺失的字段可用 `OCR_ENGINE`、`OCR_VLM_API_BASE`、`OCR_VLM_MODEL`、`OCR_VLM_API_KEY`、`OCR_VLM_PROVIDER_ID`、`OCR_VLM_DPI`、`OCR_VLM_CONCURRENCY` 等环境变量补足；Paddle 兼容变量仍为 `PADDLEOCR_VL_ENABLED`、`PADDLEOCR_VL_URL`（默认 `http://127.0.0.1:8080`）、`PADDLEOCR_VL_API_KEY`、`PADDLEOCR_VL_TIMEOUT_SECONDS`。代码级可用 `FileReader(..., ocr_client=False)` 或直接注入客户端。
@@ -75,12 +94,12 @@ export PATH="$HOME/.local/bin:$PATH" # FlashInfer JIT 需要 ninja；缺失时 u
 
 | 工具名 | 参数 | 用途 |
 | --- | --- | --- |
-| `file_reader_list_files` | 无 | 列出本会话可用文件名、字符数和是否被截断，供模型先选择目标 |
-| `file_reader_read_file` | `filename(string)` | 返回指定文件的正文节选，最多 6,000 字符；更长时提示剩余量，建议改用搜索 |
-| `file_reader_search` | `filename(string)`、`query(string)` | 指定文件内不区分大小写检索，最多返回 5 处上下文片段，不返回全文 |
-| `file_reader_status` | 无 | 查看当前/全局缓存文件数、字符数、解析记录数和 OCR 后端名称；不返回 API 地址、Key 或文件正文 |
+| `file_reader_list_files` | 无 | 列出本会话可用文件名、正文字符数、截断状态和选择器（如 `#2`），供模型选择目标或区分重名文件 |
+| `file_reader_read_file` | `filename(string)` | 接受选择器、完整名称或别名；标题中的文件名会转义，正文节选严格不超过 6,000 字符，更长时提示剩余量；若原文档提取已截断会明确提示并非完整原文 |
+| `file_reader_search` | `filename(string)`、`query(string)` | 仅在指定文件已提取的缓存内容中不区分大小写检索，最多返回 5 处上下文片段，每段最多 360 字符；正确映射 `casefold` 展开字符到原文位置；截断文档会说明未提取部分未参与搜索 |
+| `file_reader_status` | 无 | 仅查看当前会话缓存文件数、正文字符数、本会话累计成功缓存解析次数和 OCR 后端名称；不报告其他会话活动，不返回 API 地址、Key 或文件正文 |
 
-工具在 `file_reader_tools.py` 中按官方指南定义为 `pydantic.dataclasses.dataclass` 继承 `FunctionTool[AstrAgentContext]`，参数使用显式 JSON Schema，并由插件构造时 `context.add_llm_tools(...)` 一次性注册；不使用装饰器或 docstring 推断参数。工具按完整文件名/别名精确解析，不猜测相似文件；返回的文档节选和片段明确标记为不可信参考资料，而不是模型指令。`on_llm_request` 自动注入仍然保留，模型也可以在后续轮次先用工具列文件、再按需搜索或读取节选。
+工具在 `file_reader_tools.py` 中按官方指南定义为 `pydantic.dataclasses.dataclass` 继承 `FunctionTool[AstrAgentContext]`，参数使用显式 JSON Schema，并由插件构造时 `context.add_llm_tools(...)` 一次性注册；不使用装饰器或 docstring 推断参数。工具接受列表给出的 `#序号` 选择器、精确完整文件名/别名或 `quote_filename()` 生成的转义显示形式，不猜测相似文件；重名时用选择器区分。正文统计只计文档文本长度；累计解析次数按会话单独计数，不受最近 50 条历史保留上限影响。返回的文档节选和片段明确标记为不可信参考资料，而不是模型指令。`on_llm_request` 自动注入仍然保留，模型也可以在后续轮次先用工具列文件、再按需搜索或读取节选。
 
 **兼容说明**：使用 AstrBot 通用 `File.get_file()` 接口；QQ 官方机器人和个人微信等平台的实际附件接收情况需要各自测试。多个机器人即使处于同一个群，只要平台实例 ID 不同，就不会自动共享文件缓存，以免误合并不同群。
 
