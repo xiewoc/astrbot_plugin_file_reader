@@ -41,6 +41,7 @@ class CachedDocument:
     truncated: bool = False
     received_at: float = 0.0
     aliases: tuple[str, ...] = ()
+    identity: str = ""
 
     @property
     def filenames(self) -> tuple[str, ...]:
@@ -84,6 +85,7 @@ class SessionFileCache:
         self.max_scope_chars = max(1000, max_scope_chars)
         self.max_scopes = max(1, max_scopes)
         self._entries: dict[str, list[CachedDocument]] = {}
+        self._anonymous_identity_counter = 0
 
     @staticmethod
     def _cost(doc: CachedDocument) -> int:
@@ -114,11 +116,14 @@ class SessionFileCache:
         current = time.monotonic() if now is None else now
         arrival = current if received_at is None else received_at
         self.sweep(now=current)
+        if not digest:
+            # Empty digests carry no identity and must never coalesce distinct uploads.
+            return False
         docs = self._entries.get(scope)
         if not docs:
             return False
         for index, existing in enumerate(docs):
-            if existing.digest != digest:
+            if (existing.identity or existing.digest) != digest:
                 continue
             aliases = existing.aliases
             if filename != existing.filename and filename not in aliases:
@@ -156,7 +161,11 @@ class SessionFileCache:
             return False
 
         docs = self._entries.get(scope)
-        record = CachedDocument(filename, digest, text, current, truncated, arrival)
+        identity = digest
+        if not identity:
+            self._anonymous_identity_counter += 1
+            identity = f"anonymous:{self._anonymous_identity_counter:016x}"
+        record = CachedDocument(filename, digest, text, current, truncated, arrival, identity=identity)
         if self._cost(record) > self.max_scope_chars:
             return False
         if docs is None and len(self._entries) >= self.max_scopes:
@@ -278,10 +287,10 @@ _UNSAFE_FILENAME_UNICODE = re.compile(r"[\x7f-\x9f\u2028\u2029\u200e\u200f\u202a
 
 def document_selector(document: CachedDocument) -> str:
     """Injective stable selector from content identity; no hash truncation or collisions."""
-    digest = document.digest
-    if re.fullmatch(r"[0-9a-f]{64}", digest):
-        return f"#doc-{digest}"
-    return f"#doc-x{digest.encode('utf-8').hex()}"
+    identity = document.identity or document.digest
+    if not identity.startswith("anonymous:") and re.fullmatch(r"[0-9a-f]{64}", identity):
+        return f"#doc-{identity}"
+    return f"#doc-x{identity.encode('utf-8').hex()}"
 
 
 def quote_filename(filename: str) -> str:

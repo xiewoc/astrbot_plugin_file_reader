@@ -220,12 +220,30 @@ class LLMToolTests(unittest.TestCase):
         self.assertIn("quoted display form", doc)
         self.assertIn("unquoted complete ``#doc-...`` token is a selector", doc)
         self.assertTrue(self.plugin.cache.add(
-            self.scope, filename="empty-digest.txt", digest="", text="EMPTY_DIGEST_BODY", truncated=False,
+            self.scope, filename="empty-one.txt", digest="", text="EMPTY_FIRST_BODY", truncated=False,
         ))
+        self.assertTrue(self.plugin.cache.add(
+            self.scope, filename="empty-two.txt", digest="", text="EMPTY_SECOND_BODY", truncated=False,
+        ))
+        self.assertFalse(self.plugin.cache.refresh_existing(
+            self.scope, digest="", filename="empty-renamed.txt",
+        ))
+        anonymous = [doc for doc in self.plugin.cache.list(self.scope) if doc.digest == ""]
+        self.assertEqual([doc.text for doc in anonymous], ["EMPTY_FIRST_BODY", "EMPTY_SECOND_BODY"])
+        self.assertEqual([doc.filename for doc in anonymous], ["empty-one.txt", "empty-two.txt"])
         listed = self._call("file_reader_list_files")
-        self.assertRegex(listed, r'"empty-digest\.txt" \[选择器 #doc-x\]')
-        result = self._call("file_reader_read_file", filename="#doc-x")
-        self.assertIn("EMPTY_DIGEST_BODY", result)
+        first = re.search(r'"empty-one\.txt" \[选择器 (#doc-x[0-9a-f]+)\]', listed)
+        second = re.search(r'"empty-two\.txt" \[选择器 (#doc-x[0-9a-f]+)\]', listed)
+        self.assertIsNotNone(first)
+        self.assertIsNotNone(second)
+        self.assertNotEqual(first.group(1), second.group(1))
+        one = self._call("file_reader_read_file", filename=first.group(1))
+        two = self._call("file_reader_read_file", filename=second.group(1))
+        self.assertIn("EMPTY_FIRST_BODY", one)
+        self.assertNotIn("EMPTY_SECOND_BODY", one)
+        self.assertIn("EMPTY_SECOND_BODY", two)
+        self.assertNotIn("EMPTY_FIRST_BODY", two)
+
     def test_selectors_take_precedence_and_quoted_literal_names_stay_distinct(self):
         listed = self._call("file_reader_list_files")
         notes_selector = re.findall(r"\[选择器 (#doc-[0-9a-f]{64})\]", listed)[1]
