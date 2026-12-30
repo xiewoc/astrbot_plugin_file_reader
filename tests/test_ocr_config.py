@@ -122,7 +122,7 @@ class OCRConfigurationTests(unittest.TestCase):
 
     def test_schema_options_and_defaults_are_available_to_astrbot(self):
         schema = json.loads((WORKSPACE / "_conf_schema.json").read_text(encoding="utf-8"))
-        self.assertEqual(schema, json.loads((WORKSPACE / "config.schema.json").read_text(encoding="utf-8")))
+        self.assertFalse((WORKSPACE / "config.schema.json").exists())
         self.assertEqual(schema["ocr_engine"]["options"], ["vlm", "paddle"])
         self.assertEqual(schema["vlm_source"]["options"], ["api", "provider"])
         self.assertEqual(schema["vlm_provider_id"]["_special"], "select_provider")

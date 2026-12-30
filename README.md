@@ -25,7 +25,7 @@
 
 ### 图片 PDF：可切换的 VLM / Paddle OCR 后端
 
-`_conf_schema.json` 与 `config.schema.json` 同时提供给 AstrBot 新旧版本的插件配置页；每个后端字段都带有 `condition`，配置页只显示当前开关、引擎和来源对应的选项。默认 `ocr_engine=vlm`，也可以通过配置页切换为 `paddle`。PDF 在隔离 worker 中逐页提取文字层：有文字的页面直接保留，只有空白/图片页才调用 OCR，再按原页码合并。因此混合型 PDF 不会漏掉扫描页，也不会重复识别已有文字的页面。
+插件配置由 `_conf_schema.json` 提供；每个后端字段都带有 `condition`，配置页只显示当前开关、引擎和来源对应的选项。默认 `ocr_engine=vlm`，也可以通过配置页切换为 `paddle`。PDF 在隔离 worker 中逐页提取文字层：有文字的页面直接保留，只有空白/图片页才调用 OCR，再按原页码合并。因此混合型 PDF 不会漏掉扫描页，也不会重复识别已有文字的页面。
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
