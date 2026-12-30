@@ -194,21 +194,32 @@ class SessionFileCache:
         self.sweep(now=current)
         if scope is not None:
             docs = self._entries.get(scope, [])
-            return {"files": len(docs), "chars": sum(self._cost(doc) for doc in docs), "scopes": 1 if docs else 0}
+            return {"files": len(docs), "chars": sum(len(doc.text) for doc in docs), "scopes": 1 if docs else 0}
         all_docs = [doc for docs in self._entries.values() for doc in docs]
-        return {"files": len(all_docs), "chars": sum(self._cost(doc) for doc in all_docs), "scopes": len(self._entries)}
+        return {"files": len(all_docs), "chars": sum(len(doc.text) for doc in all_docs), "scopes": len(self._entries)}
 
     def list(self, scope: str) -> list[CachedDocument]:
         self.sweep()
         return list(self._entries.get(scope, ()))
 
     def resolve_named(self, scope: str, name: str) -> tuple[list[CachedDocument], bool]:
-        """Resolve an exact filename/alias for tool calls; unlike prompt matching, never guess."""
+        """Resolve a selector, exact filename/alias, or quoted display name; never guess."""
         docs = self.list(scope)
-        target = (name or "").strip().strip('"').casefold()
-        if not target:
+        raw = (name or "").strip()
+        if not raw:
             return [], False
-        matches = [doc for doc in docs if any(alias.casefold() == target for alias in doc.filenames)]
+        selector = re.fullmatch(r"#(\d+)", raw)
+        if selector:
+            index = int(selector.group(1))
+            return ([docs[index - 1]], False) if 1 <= index <= len(docs) else ([], False)
+        targets = {raw.casefold(), raw.strip('"').casefold()}
+        try:
+            decoded = json.loads(raw)
+            if isinstance(decoded, str):
+                targets.add(decoded.casefold())
+        except (json.JSONDecodeError, TypeError):
+            pass
+        matches = [doc for doc in docs if any(alias.casefold() in targets for alias in doc.filenames)]
         return matches, len(matches) > 1
 
     def choose(self, scope: str, prompt: str) -> tuple[list[CachedDocument], bool]:
