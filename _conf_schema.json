@@ -1,0 +1,171 @@
+{
+  "ocr_enabled": {
+    "type": "bool",
+    "description": "启用图片/扫描 PDF 的 OCR 转写",
+    "default": true
+  },
+  "ocr_engine": {
+    "type": "string",
+    "description": "OCR 引擎",
+    "default": "vlm",
+    "options": [
+      "vlm",
+      "paddle"
+    ],
+    "labels": [
+      "VLM 视觉模型（vLLM / AstrBot 供应商）",
+      "OCR（Paddle 完整文档流水线）"
+    ],
+    "subtitles": [
+      "把每页渲染成图片，交给 VLM 返回 Markdown；推荐 vLLM",
+      "调用 PaddleOCR 3.8 / PaddleOCR-VL-1.8 的 /layout-parsing 完整 OCR 服务"
+    ],
+    "condition": {
+      "ocr_enabled": true
+    }
+  },
+  "vlm_source": {
+    "type": "string",
+    "description": "VLM 调用来源",
+    "default": "api",
+    "options": [
+      "api",
+      "provider"
+    ],
+    "labels": [
+      "自定义 API（默认 vLLM）",
+      "AstrBot 已配置的模型供应商"
+    ],
+    "subtitles": [
+      " OpenAI 兼容 /chat/completions 端点",
+      "从 AstrBot 模型提供商中选择支持图片输入的视觉模型"
+    ],
+    "condition": {
+      "ocr_enabled": true,
+      "ocr_engine": "vlm"
+    }
+  },
+  "vlm_api_base": {
+    "type": "string",
+    "description": "VLM API 基础地址",
+    "default": "http://127.0.0.1:8000/v1",
+    "hint": "OpenAI 兼容 API；默认指向 vLLM serve 的 /v1，也可直接填写完整 /chat/completions 地址",
+    "condition": {
+      "ocr_enabled": true,
+      "ocr_engine": "vlm",
+      "vlm_source": "api"
+    }
+  },
+  "vlm_model": {
+    "type": "string",
+    "description": "VLM 模型名",
+    "default": "PaddleOCR-VL-1.8",
+    "hint": "与 vLLM --served-model-name 保持一致",
+    "condition": {
+      "ocr_enabled": true,
+      "ocr_engine": "vlm",
+      "vlm_source": "api"
+    }
+  },
+  "vlm_api_key": {
+    "type": "string",
+    "description": "VLM API Key",
+    "default": "",
+    "secret": true,
+    "hint": "本地 vLLM 未启用鉴权时留空",
+    "condition": {
+      "ocr_enabled": true,
+      "ocr_engine": "vlm",
+      "vlm_source": "api"
+    }
+  },
+  "vlm_provider_id": {
+    "type": "string",
+    "description": "AstrBot VLM 模型供应商",
+    "default": "",
+    "_special": "select_provider",
+    "hint": "仅 vlm_source=provider 时使用；供 OCR 调用的是所选对话模型提供商，因此需选择支持图片输入的模型",
+    "condition": {
+      "ocr_enabled": true,
+      "ocr_engine": "vlm",
+      "vlm_source": "provider"
+    }
+  },
+  "vlm_prompt": {
+    "type": "text",
+    "description": "VLM OCR 提示词",
+    "default": "OCR:",
+    "condition": {
+      "ocr_enabled": true,
+      "ocr_engine": "vlm"
+    }
+  },
+  "vlm_max_tokens": {
+    "type": "int",
+    "description": "VLM 单页最大输出 token",
+    "default": 2048,
+    "condition": {
+      "ocr_enabled": true,
+      "ocr_engine": "vlm",
+      "vlm_source": "api"
+    }
+  },
+  "vlm_dpi": {
+    "type": "int",
+    "description": "PDF 转图片 DPI",
+    "default": 144,
+    "hint": "建议 144；范围 48–240",
+    "condition": {
+      "ocr_enabled": true,
+      "ocr_engine": "vlm"
+    }
+  },
+  "vlm_concurrency": {
+    "type": "int",
+    "description": "VLM 页面并发请求数",
+    "default": 2,
+    "hint": "范围 1–8，由 vLLM 连续批处理或远程 API 承受能力决定",
+    "condition": {
+      "ocr_enabled": true,
+      "ocr_engine": "vlm"
+    }
+  },
+  "vlm_timeout_seconds": {
+    "type": "float",
+    "description": "VLM 单页请求超时（秒）",
+    "default": 300,
+    "condition": {
+      "ocr_enabled": true,
+      "ocr_engine": "vlm"
+    }
+  },
+  "paddle_endpoint": {
+    "type": "string",
+    "description": "Paddle OCR API 地址",
+    "default": "http://127.0.0.1:8080",
+    "hint": "PaddleOCR 3.8 完整流水线的基础地址或完整 /layout-parsing 地址",
+    "condition": {
+      "ocr_enabled": true,
+      "ocr_engine": "paddle"
+    }
+  },
+  "paddle_api_key": {
+    "type": "string",
+    "description": "Paddle OCR API Key",
+    "default": "",
+    "secret": true,
+    "condition": {
+      "ocr_enabled": true,
+      "ocr_engine": "paddle"
+    }
+  },
+  "paddle_timeout_seconds": {
+    "type": "float",
+    "description": "Paddle OCR 请求超时（秒）",
+    "default": 1800,
+    "condition": {
+      "ocr_enabled": true,
+      "ocr_engine": "paddle"
+    }
+  }
+}

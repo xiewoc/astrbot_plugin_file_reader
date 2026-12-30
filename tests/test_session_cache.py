@@ -170,6 +170,18 @@ class CacheTests(unittest.TestCase):
             self.assertEqual(len(chosen), 1)
             self.assertFalse(ambiguous)
 
+    def test_refresh_existing_extends_ttl_and_alias_without_reparsing(self):
+        cache = SessionFileCache(lifetime_seconds=60)
+        cache.add("g", filename="a.txt", digest="same", text="cached", truncated=False, now=10)
+        self.assertFalse(cache.refresh_existing("g", digest="missing", filename="x", now=20))
+        self.assertTrue(cache.refresh_existing("g", digest="same", filename="renamed.txt", now=69))
+        with patch("session_cache.time.monotonic", return_value=120):
+            docs = cache.list("g")
+        self.assertEqual(len(docs), 1)
+        self.assertEqual(docs[0].text, "cached")
+        self.assertEqual(docs[0].filename, "renamed.txt")
+        self.assertEqual(docs[0].aliases, ("a.txt",))
+
     def test_receipt_order_not_completion_order(self):
         cache = SessionFileCache()
         cache.add(
@@ -190,7 +202,10 @@ class CacheTests(unittest.TestCase):
             now=21,
             received_at=10,
         )
-        chosen, ambiguous = cache.choose("g", "帮我看看最新文件")
+        # choose() sweeps against the real monotonic clock; pin it just after the
+        # synthetic insertion times so this test does not depend on host uptime.
+        with patch("session_cache.time.monotonic", return_value=21):
+            chosen, ambiguous = cache.choose("g", "帮我看看最新文件")
         self.assertEqual(chosen[0].filename, "last.txt")
         self.assertFalse(ambiguous)
 

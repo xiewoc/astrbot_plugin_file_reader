@@ -12,6 +12,13 @@ from unittest.mock import patch
 
 def load_plugin():
     """Stub framework boundaries, not the cache, selector or request handler."""
+    # Keep real optional parsers in sys.modules across the stub restoration.
+    for optional in ("pdfminer.high_level", "docx2txt", "pandas", "docx", "pptx", "chardet"):
+        try:
+            importlib.import_module(optional)
+        except ImportError:
+            pass
+
     class Star:
         def __init__(self, context=None):
             self.context = context
@@ -53,10 +60,11 @@ def load_plugin():
         info=lambda *a, **kw: None, warning=lambda *a, **kw: None,
         error=lambda *a, **kw: None, exception=lambda *a, **kw: None,
     )
-    # These parsers are explicitly optional in production. Exercise the supported
-    # unavailable-parser path; this suite never parses PDF or Office content.
-    for name in ("pdfminer", "docx2txt", "pandas", "docx", "pptx", "chardet"):
-        modules[name] = None
+    # Keep real optional parser modules untouched. Temporarily putting them in
+    # sys.modules as None evicts compiled extensions (for example pdfminer's
+    # native dependency), which cannot be initialized twice in one interpreter
+    # and would contaminate later suites. This boundary suite never parses PDF
+    # or Office content, so only the AstrBot framework is stubbed.
     package = types.ModuleType("_issue6_reader")
     package.__path__ = [str(Path(__file__).resolve().parents[1])]
     modules[package.__name__] = package

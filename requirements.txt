@@ -5,6 +5,7 @@ pandas
 openpyxl
 xlrd
 python-pptx
+pypdfium2
 python-magic
 chardet
 lxml

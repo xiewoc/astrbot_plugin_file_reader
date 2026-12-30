@@ -71,7 +71,8 @@ class RealDocuments(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(dir=WORKSPACE / ".local")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.reader = self.main.FileReader(max_file_size=20 * 1024 * 1024)
+        # Local parser tests must not contact a deployed OCR service.
+        self.reader = self.main.FileReader(max_file_size=20 * 1024 * 1024, ocr_client=False)
 
     def _read(self, file: Path, marker: str):
         before = file.read_bytes()
@@ -165,7 +166,7 @@ class RealDocuments(unittest.TestCase):
 
     def test_corrupt_office_container_rejected(self):
         f = self.root / "corrupt.docx"
-        f.write_bytes(b"PK\\x03\\x04invaliddata")
+        f.write_bytes(b"PK" + bytes((3, 4)) + b"invaliddata")
         with self.assertRaises(self.main.FileReaderError):
             self.reader.read_file(f, max_length=40000)
 
@@ -179,22 +180,19 @@ class RealDocuments(unittest.TestCase):
     def test_pdf_extraction_stops_at_character_budget(self):
         if not self.main.PDFMINER_AVAILABLE:
             self.skipTest("pdfminer not installed")
-        f = self.root / "short.pdf"
-        _create_pdf(f, "TINY")
+        f = self.root / "long-text.pdf"
+        _create_pdf(f, "X" * 60000 + "END_PDF_MARKER")
 
-        # Simulate a large single text element while preserving a tiny input.
-        class FakeTextBox:
-            def get_text(self):
-                return "X" * 1000000
-
-        with (
-            patch.object(self.main, "LTTextContainer", FakeTextBox),
-            patch.object(
-                self.main, "pdf_extract_pages", return_value=[[FakeTextBox()]]
-            ),
-        ):
-            text = self.reader.read_pdf_to_text(f, max_length=100)
-        self.assertLessEqual(len(text), 101)
+        # The real parser runs in the worker; the parent must only receive the
+        # bounded prefix and a length diagnostic derived inside the worker.
+        text = self.reader.read_file(f, max_length=100)
+        self.assertTrue(text.startswith("X" * 100))
+        self.assertNotIn("END_PDF_MARKER", text)
+        self.assertEqual(text.count("X"), 100)
+        self.assertIn("内容截断", text)
+        self.assertIn("总长度", text)
+        direct = self.reader.read_pdf_to_text(f, max_length=100)
+        self.assertEqual(len(direct), 100)
 
     def test_zip_guard_applies_to_renamed_office_archive(self):
         f = self.root / "renamed.dat"
@@ -209,19 +207,22 @@ class RealDocuments(unittest.TestCase):
     def test_excel_all_sheets_failed_is_an_error(self):
         if not self.main.PANDAS_AVAILABLE:
             self.skipTest("pandas not installed")
+        from document_errors import FileReaderError
+        from document_parsers import parse_excel
         from openpyxl import Workbook
 
         f = self.root / "failure.xlsx"
         wb = Workbook()
         wb.active["A1"] = "data"
         wb.save(f)
+        # parsers are worker-only code; this injects a library failure at that
+        # boundary without relying on a parent-side pd reference (which is no
+        # longer used for parsing).
         with (
-            patch.object(
-                self.main.pd, "read_excel", side_effect=ValueError("unreadable")
-            ),
-            self.assertRaises(self.main.FileReaderError),
+            patch("pandas.read_excel", side_effect=ValueError("unreadable")),
+            self.assertRaisesRegex(FileReaderError, "所有工作表均读取失败"),
         ):
-            self.reader.read_file(f, max_length=40000)
+            parse_excel(f)
 
 
 if __name__ == "__main__":

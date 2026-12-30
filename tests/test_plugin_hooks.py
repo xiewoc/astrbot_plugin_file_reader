@@ -50,6 +50,15 @@ class FakeEvent:
 
 
 def _load_plugin():
+    # Import real optional parsers before snapshot/restore of sys.modules. If a
+    # native extension is first imported inside patch.dict, its cache entry is
+    # evicted on exit and a later re-import can fail (notably PyO3 on Linux).
+    for optional in ("pdfminer.high_level", "docx2txt", "pandas", "docx", "pptx", "chardet"):
+        try:
+            importlib.import_module(optional)
+        except ImportError:
+            pass
+
     class DummyFilter:
         EventMessageType = SimpleNamespace(ALL=1)
 
@@ -170,6 +179,28 @@ class PluginTests(unittest.TestCase):
                 self.assertEqual(casual.extra_user_content_parts, [])
 
                 await self.plugin.on_receive_msg(sent)
+                self.assertEqual(
+                    len(
+                        self.plugin.cache.list("qq_official\x1fqq1\x1fgroup\x1fgroup-A")
+                    ),
+                    1,
+                )
+
+        asyncio.run(run())
+
+    def test_receive_handler_accepts_extra_pipeline_argument(self):
+        """Regression for issue #3: framework passed a third positional arg."""
+        async def run():
+            with tempfile.TemporaryDirectory(
+                dir=Path(__file__).resolve().parents[1]
+            ) as tmp:
+                f = Path(tmp, "legacy.txt")
+                f.write_text("LEGACY_PIPELINE_MARKER", encoding="utf-8")
+                event = FakeEvent(
+                    "group-A", "user-1", [FileSegment(str(f), "legacy.txt")]
+                )
+                # Older/alternate AstrBot 4.x pipelines supplied extra context.
+                await self.plugin.on_receive_msg(event, object())
                 self.assertEqual(
                     len(
                         self.plugin.cache.list("qq_official\x1fqq1\x1fgroup\x1fgroup-A")

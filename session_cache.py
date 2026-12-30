@@ -101,6 +101,40 @@ class SessionFileCache:
             if not self._entries[scope]:
                 del self._entries[scope]
 
+    def refresh_existing(
+        self,
+        scope: str,
+        *,
+        digest: str,
+        filename: str,
+        now: float | None = None,
+        received_at: float | None = None,
+    ) -> bool:
+        """Refresh an existing digest without requiring extracted text or reparsing."""
+        current = time.monotonic() if now is None else now
+        arrival = current if received_at is None else received_at
+        self.sweep(now=current)
+        docs = self._entries.get(scope)
+        if not docs:
+            return False
+        for index, existing in enumerate(docs):
+            if existing.digest != digest:
+                continue
+            aliases = existing.aliases
+            if filename != existing.filename and filename not in aliases:
+                aliases = (*aliases, existing.filename)[-5:]
+            # Keep arrival ordering correct despite asynchronous downloads.
+            docs[index] = replace(
+                existing,
+                filename=filename,
+                aliases=aliases,
+                saved_at=current,
+                received_at=arrival,
+            )
+            docs.sort(key=lambda d: (d.received_at, d.saved_at))
+            return True
+        return False
+
     def add(
         self,
         scope: str,
@@ -116,24 +150,12 @@ class SessionFileCache:
         current = time.monotonic() if now is None else now
         arrival = current if received_at is None else received_at
         self.sweep(now=current)
-        docs = self._entries.get(scope)
-        if docs:
-            for index, existing in enumerate(docs):
-                if existing.digest == digest:
-                    aliases = existing.aliases
-                    if filename != existing.filename and filename not in aliases:
-                        aliases = (*aliases, existing.filename)[-5:]
-                    # Keep arrival ordering correct despite asynchronous downloads.
-                    docs[index] = replace(
-                        existing,
-                        filename=filename,
-                        aliases=aliases,
-                        saved_at=current,
-                        received_at=arrival,
-                    )
-                    docs.sort(key=lambda d: (d.received_at, d.saved_at))
-                    return False
+        if self.refresh_existing(
+            scope, digest=digest, filename=filename, now=current, received_at=arrival
+        ):
+            return False
 
+        docs = self._entries.get(scope)
         record = CachedDocument(filename, digest, text, current, truncated, arrival)
         if self._cost(record) > self.max_scope_chars:
             return False
