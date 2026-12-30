@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -203,23 +204,26 @@ class SessionFileCache:
         return list(self._entries.get(scope, ()))
 
     def resolve_named(self, scope: str, name: str) -> tuple[list[CachedDocument], bool]:
-        """Resolve a selector, exact filename/alias, or quoted display name; never guess."""
+        """Resolve exact names first, then stable selectors; quoted display names are decoded."""
         docs = self.list(scope)
         raw = (name or "").strip()
         if not raw:
             return [], False
-        selector = re.fullmatch(r"#(\d+)", raw)
-        if selector:
-            index = int(selector.group(1))
-            return ([docs[index - 1]], False) if 1 <= index <= len(docs) else ([], False)
         targets = {raw.casefold(), raw.strip('"').casefold()}
-        try:
-            decoded = json.loads(raw)
-            if isinstance(decoded, str):
-                targets.add(decoded.casefold())
-        except (json.JSONDecodeError, TypeError):
-            pass
+        # Only quoted displays produced by quote_filename() need JSON decoding.
+        if len(raw) >= 2 and raw.startswith('"') and raw.endswith('"'):
+            try:
+                decoded = json.loads(raw)
+                if isinstance(decoded, str):
+                    targets.add(decoded.casefold())
+            except (json.JSONDecodeError, TypeError, RecursionError):
+                pass
         matches = [doc for doc in docs if any(alias.casefold() in targets for alias in doc.filenames)]
+        if matches:
+            return matches, len(matches) > 1
+        selector = raw.lower()
+        if re.fullmatch(r"#[0-9a-f]{12}", selector):
+            matches = [doc for doc in docs if document_selector(doc) == selector]
         return matches, len(matches) > 1
 
     def choose(self, scope: str, prompt: str) -> tuple[list[CachedDocument], bool]:
@@ -266,6 +270,12 @@ class SessionFileCache:
 
 
 _UNSAFE_FILENAME_UNICODE = re.compile(r"[\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def document_selector(document: CachedDocument) -> str:
+    """Stable opaque selector derived from content identity, independent of cache order."""
+    token = hashlib.sha256(document.digest.encode("utf-8")).hexdigest()[:12]
+    return f"#{token}"
 
 
 def quote_filename(filename: str) -> str:

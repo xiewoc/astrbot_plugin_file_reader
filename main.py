@@ -10,6 +10,7 @@ from astrbot.api import logger                                  # pyright: ignor
 import asyncio
 import hashlib
 import time
+from collections import OrderedDict
 from datetime import datetime as dt
 from pathlib import Path
 from typing import Dict
@@ -39,6 +40,9 @@ __all__ = [
 ]
 
 
+_MAX_SCOPE_PARSE_COUNTS = 1024
+
+
 def _consume_future_exception(future: asyncio.Future) -> None:
     """Retrieve waiter-shared failures so owner-only failures are not logged as warnings."""
     if not future.cancelled():
@@ -46,7 +50,7 @@ def _consume_future_exception(future: asyncio.Future) -> None:
 
 
 @register("astrbot_plugin_file_reader", "xiewoc",
-          "一个将文件内容传给llm的插件", "1.1.1",
+          "一个将文件内容传给llm的插件", "1.1.2",
           "https://github.com/xiewoc/astrbot_plugin_file_reader")
 class astrbot_plugin_file_reader(Star):
     """Read files on upload, but invoke the LLM only for file-related questions."""
@@ -69,7 +73,7 @@ class astrbot_plugin_file_reader(Star):
         self._sweeper = None
         self.reading_history = []
         # Tool-visible success counts are scoped; retained recent history stays capped.
-        self._scope_parse_counts: dict[str, int] = {}
+        self._scope_parse_counts: OrderedDict[str, int] = OrderedDict()
         if context is not None and hasattr(context, "add_llm_tools"):
             context.add_llm_tools(*build_file_reader_tools(self))
 
@@ -274,7 +278,11 @@ class astrbot_plugin_file_reader(Star):
         logger.info(f"[file_reader] request matched files={len(selected) if not ambiguous else 0} ambiguous={ambiguous}")
 
     def record_successful_parse(self, scope: str) -> None:
-        self._scope_parse_counts[scope] = self._scope_parse_counts.get(scope, 0) + 1
+        counts = self._scope_parse_counts
+        if scope not in counts and len(counts) >= _MAX_SCOPE_PARSE_COUNTS:
+            counts.popitem(last=False)
+        counts[scope] = counts.get(scope, 0) + 1
+        counts.move_to_end(scope)
 
     def successful_parse_count(self, scope: str) -> int:
         return self._scope_parse_counts.get(scope, 0)
