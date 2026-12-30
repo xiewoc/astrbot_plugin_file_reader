@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import time
@@ -209,6 +208,11 @@ class SessionFileCache:
         raw = (name or "").strip()
         if not raw:
             return [], False
+        selector = raw.lower()
+        if re.fullmatch(r"#doc-(?:[0-9a-f]{64}|x[0-9a-f]+)", selector):
+            # Selector-shaped unquoted input is always a selector, never a filename fallback.
+            matches = [doc for doc in docs if document_selector(doc) == selector]
+            return matches, len(matches) > 1
         targets = {raw.casefold(), raw.strip('"').casefold()}
         # Only quoted displays produced by quote_filename() need JSON decoding.
         if len(raw) >= 2 and raw.startswith('"') and raw.endswith('"'):
@@ -219,11 +223,6 @@ class SessionFileCache:
             except (json.JSONDecodeError, TypeError, RecursionError):
                 pass
         matches = [doc for doc in docs if any(alias.casefold() in targets for alias in doc.filenames)]
-        if matches:
-            return matches, len(matches) > 1
-        selector = raw.lower()
-        if re.fullmatch(r"#[0-9a-f]{12}", selector):
-            matches = [doc for doc in docs if document_selector(doc) == selector]
         return matches, len(matches) > 1
 
     def choose(self, scope: str, prompt: str) -> tuple[list[CachedDocument], bool]:
@@ -273,9 +272,11 @@ _UNSAFE_FILENAME_UNICODE = re.compile(r"[\x7f-\x9f\u2028\u2029\u200e\u200f\u202a
 
 
 def document_selector(document: CachedDocument) -> str:
-    """Stable opaque selector derived from content identity, independent of cache order."""
-    token = hashlib.sha256(document.digest.encode("utf-8")).hexdigest()[:12]
-    return f"#{token}"
+    """Injective stable selector from content identity; no hash truncation or collisions."""
+    digest = document.digest
+    if re.fullmatch(r"[0-9a-f]{64}", digest):
+        return f"#doc-{digest}"
+    return f"#doc-x{digest.encode('utf-8').hex()}"
 
 
 def quote_filename(filename: str) -> str:

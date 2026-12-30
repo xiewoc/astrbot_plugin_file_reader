@@ -50,7 +50,7 @@ def _consume_future_exception(future: asyncio.Future) -> None:
 
 
 @register("astrbot_plugin_file_reader", "xiewoc",
-          "一个将文件内容传给llm的插件", "1.1.2",
+          "一个将文件内容传给llm的插件", "1.1.3",
           "https://github.com/xiewoc/astrbot_plugin_file_reader")
 class astrbot_plugin_file_reader(Star):
     """Read files on upload, but invoke the LLM only for file-related questions."""
@@ -285,7 +285,11 @@ class astrbot_plugin_file_reader(Star):
         counts.move_to_end(scope)
 
     def successful_parse_count(self, scope: str) -> int:
-        return self._scope_parse_counts.get(scope, 0)
+        counts = self._scope_parse_counts
+        if scope not in counts:
+            return 0
+        counts.move_to_end(scope)
+        return counts[scope]
 
     def get_stats(self) -> Dict:
         return {
