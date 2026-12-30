@@ -232,8 +232,8 @@ class LLMToolTests(unittest.TestCase):
         self.assertEqual([doc.text for doc in anonymous], ["EMPTY_FIRST_BODY", "EMPTY_SECOND_BODY"])
         self.assertEqual([doc.filename for doc in anonymous], ["empty-one.txt", "empty-two.txt"])
         listed = self._call("file_reader_list_files")
-        first = re.search(r'"empty-one\.txt" \[选择器 (#doc-x[0-9a-f]+)\]', listed)
-        second = re.search(r'"empty-two\.txt" \[选择器 (#doc-x[0-9a-f]+)\]', listed)
+        first = re.search(r'"empty-one\.txt" \[选择器 (#doc-a[0-9a-f]+)\]', listed)
+        second = re.search(r'"empty-two\.txt" \[选择器 (#doc-a[0-9a-f]+)\]', listed)
         self.assertIsNotNone(first)
         self.assertIsNotNone(second)
         self.assertNotEqual(first.group(1), second.group(1))
@@ -244,6 +244,47 @@ class LLMToolTests(unittest.TestCase):
         self.assertIn("EMPTY_SECOND_BODY", two)
         self.assertNotIn("EMPTY_FIRST_BODY", two)
 
+    def test_supplied_digest_equal_to_anonymous_id_remains_distinct(self):
+        self.assertTrue(self.plugin.cache.add(
+            self.scope, filename="anonymous-first.txt", digest="", text="ANON_BODY", truncated=False,
+        ))
+        anonymous = [doc for doc in self.plugin.cache.list(self.scope) if doc.anonymous_id][0]
+        supplied_digest = anonymous.anonymous_id
+        self.assertTrue(supplied_digest)
+        self.assertTrue(self.plugin.cache.add(
+            self.scope, filename="named-document.txt", digest=supplied_digest, text="NAMED_BODY", truncated=False,
+        ))
+        docs = self.plugin.cache.list(self.scope)
+        anon_doc = next(doc for doc in docs if doc.filename == "anonymous-first.txt")
+        named_doc = next(doc for doc in docs if doc.filename == "named-document.txt")
+        self.assertEqual(anon_doc.anonymous_id, supplied_digest)
+        self.assertEqual(named_doc.digest, supplied_digest)
+        self.assertEqual(named_doc.anonymous_id, "")
+        anon_selector = "#doc-a" + anon_doc.anonymous_id.encode("utf-8").hex()
+        named_selector = "#doc-x" + supplied_digest.encode("utf-8").hex()
+        self.assertNotEqual(anon_selector, named_selector)
+        self.assertIn("ANON_BODY", self._call("file_reader_read_file", filename=anon_selector))
+        named_read = self._call("file_reader_read_file", filename=named_selector)
+        self.assertIn("NAMED_BODY", named_read)
+        self.assertNotIn("ANON_BODY", named_read)
+        # Empty digest refresh never matches either a normal or anonymous record.
+        self.assertFalse(self.plugin.cache.refresh_existing(self.scope, digest="", filename="never.txt"))
+
+    def test_anonymous_selectors_are_not_reused_across_cache_generations(self):
+        first = self.main.astrbot_plugin_file_reader(context=None)
+        second = self.main.astrbot_plugin_file_reader(context=None)
+        scope = self.main.make_scope(self.event)
+        self.assertTrue(first.cache.add(scope, filename="old-empty.txt", digest="", text="OLD_GENERATION_BODY", truncated=False))
+        self.assertTrue(second.cache.add(scope, filename="new-empty.txt", digest="", text="NEW_GENERATION_BODY", truncated=False))
+        old_doc = first.cache.list(scope)[0]
+        new_doc = second.cache.list(scope)[0]
+        old_selector = "#doc-a" + old_doc.anonymous_id.encode("utf-8").hex()
+        new_selector = "#doc-a" + new_doc.anonymous_id.encode("utf-8").hex()
+        self.assertNotEqual(old_selector, new_selector)
+        self.assertEqual(second.cache.resolve_named(scope, old_selector), ([], False))
+        selected, ambiguous = second.cache.resolve_named(scope, new_selector)
+        self.assertFalse(ambiguous)
+        self.assertEqual([doc.text for doc in selected], ["NEW_GENERATION_BODY"])
     def test_selectors_take_precedence_and_quoted_literal_names_stay_distinct(self):
         listed = self._call("file_reader_list_files")
         notes_selector = re.findall(r"\[选择器 (#doc-[0-9a-f]{64})\]", listed)[1]
