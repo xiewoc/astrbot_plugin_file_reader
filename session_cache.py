@@ -64,6 +64,7 @@ def mentions_file(prompt: str, filenames: list[str]) -> bool:
         any(ref in folded for ref in FILE_REFERENCES + ALL_REFERENCES)
         or bool(EXPLICIT_FILENAME.search(folded))
         or any(name.casefold() in folded for name in filenames if name)
+        or any(quote_filename(name).casefold() in folded for name in filenames if name)
     )
 
 
@@ -178,9 +179,15 @@ class SessionFileCache:
             for doc in docs
             if any(
                 name
-                and re.search(
-                    rf"(?<![A-Za-z0-9_]){re.escape(name.casefold())}(?![A-Za-z0-9_])",
-                    folded,
+                and (
+                    re.search(
+                        rf"(?<![A-Za-z0-9_]){re.escape(name.casefold())}(?![A-Za-z0-9_])",
+                        folded,
+                    )
+                    or re.search(
+                        rf"(?<![A-Za-z0-9_]){re.escape(quote_filename(name).casefold())}(?![A-Za-z0-9_])",
+                        folded,
+                    )
                 )
                 for name in doc.filenames
             )
@@ -206,14 +213,18 @@ class SessionFileCache:
         self._entries.clear()
 
 
+_UNSAFE_FILENAME_UNICODE = re.compile(r"[\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
 def quote_filename(filename: str) -> str:
-    """Represent an untrusted name as one JSON string, never prompt structure."""
-    # ASCII JSON escapes controls (including newlines and bidi separators).
-    # Escape marker brackets too, so a name cannot forge document delimiters.
-    return (
-        json.dumps(filename, ensure_ascii=True)
+    """Keep names readable while preventing control or marker injection."""
+    quoted = (
+        json.dumps(filename, ensure_ascii=False)
         .replace("[", r"\u005b")
         .replace("]", r"\u005d")
+    )
+    return _UNSAFE_FILENAME_UNICODE.sub(
+        lambda match: f"\\u{ord(match.group(0)):04x}", quoted
     )
 
 
