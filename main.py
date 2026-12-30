@@ -46,7 +46,7 @@ def _consume_future_exception(future: asyncio.Future) -> None:
 
 
 @register("astrbot_plugin_file_reader", "xiewoc",
-          "一个将文件内容传给llm的插件", "1.1.0",
+          "一个将文件内容传给llm的插件", "1.1.1",
           "https://github.com/xiewoc/astrbot_plugin_file_reader")
 class astrbot_plugin_file_reader(Star):
     """Read files on upload, but invoke the LLM only for file-related questions."""
@@ -68,6 +68,8 @@ class astrbot_plugin_file_reader(Star):
         self._inflight_parses: dict[tuple[str, str], asyncio.Future] = {}
         self._sweeper = None
         self.reading_history = []
+        # Tool-visible success counts are scoped; retained recent history stays capped.
+        self._scope_parse_counts: dict[str, int] = {}
         if context is not None and hasattr(context, "add_llm_tools"):
             context.add_llm_tools(*build_file_reader_tools(self))
 
@@ -179,6 +181,7 @@ class astrbot_plugin_file_reader(Star):
                     "success": True,
                 })
                 self.reading_history = self.reading_history[-50:]
+                self.record_successful_parse(scope)
             logger.info(
                 f"[file_reader] parsed scope={label} size_chars={len(content)} "
                 f"stored={added} truncated={truncated}"
@@ -270,6 +273,12 @@ class astrbot_plugin_file_reader(Star):
         req.extra_user_content_parts.append(TextPart(text=context).mark_as_temp())
         logger.info(f"[file_reader] request matched files={len(selected) if not ambiguous else 0} ambiguous={ambiguous}")
 
+    def record_successful_parse(self, scope: str) -> None:
+        self._scope_parse_counts[scope] = self._scope_parse_counts.get(scope, 0) + 1
+
+    def successful_parse_count(self, scope: str) -> int:
+        return self._scope_parse_counts.get(scope, 0)
+
     def get_stats(self) -> Dict:
         return {
             "total_read": len(self.reading_history),
@@ -285,3 +294,4 @@ class astrbot_plugin_file_reader(Star):
             except asyncio.CancelledError:
                 pass
         self.cache.clear()
+        self._scope_parse_counts.clear()
