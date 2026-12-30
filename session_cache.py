@@ -290,7 +290,12 @@ _UNSAFE_FILENAME_UNICODE = re.compile(r"[\x7f-\x9f\u2028\u2029\u200e\u200f\u202a
 
 
 def document_selector(document: CachedDocument) -> str:
-    """Injective stable selector from content identity; no hash truncation or collisions."""
+    """Opaque token that callers copy verbatim from the file list.
+
+    Normal documents use an injective full-digest token stable for the cached record.
+    Anonymous (empty-digest) documents use a cache-generation nonce and counter; their
+    tokens are not content-derived and are valid only in the current cache generation.
+    """
     if document.anonymous_id:
         return f"#doc-a{document.anonymous_id.encode('utf-8').hex()}"
     if re.fullmatch(r"[0-9a-f]{64}", document.digest):
