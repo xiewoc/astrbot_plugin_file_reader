@@ -11,7 +11,7 @@ import hashlib
 import time
 
 from astrbot.core.agent.message import TextPart
-from .session_cache import SessionFileCache, build_file_context, make_scope, mentions_file
+from .session_cache import SessionFileCache, build_file_context, make_scope, mentions_file, quote_filename
 from datetime import datetime as dt  # 正确导入datetime类
 from enum import Enum
 from dataclasses import dataclass
@@ -730,7 +730,7 @@ class astrbot_plugin_file_reader(Star):
         if not files:
             yield event.plain_result("当前会话没有已读取文件。请先发送附件；若已发送，请检查 AstrBot 日志中的 [file_reader] 记录。")
             return
-        names = "\n".join(f"• {doc.filename}" for doc in files)
+        names = "\n".join(f"• {quote_filename(doc.filename)}" for doc in files)
         yield event.plain_result(f"当前会话的文件：\n{names}")
 
     @filter.on_llm_request()
@@ -746,7 +746,7 @@ class astrbot_plugin_file_reader(Star):
             return
         selected, ambiguous = self.cache.choose(scope, req.prompt or "")
         if ambiguous:
-            options = "、".join(doc.filename for doc in files)
+            options = "、".join(quote_filename(doc.filename) for doc in files)
             context = (
                 f"当前会话未能唯一匹配所请求的文件。可用文件：{options}。"
                 "请先询问用户要分析哪一份；如果用户指定的文件不在列表中，请提示重新上传。"

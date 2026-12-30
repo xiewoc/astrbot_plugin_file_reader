@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import time
 from dataclasses import dataclass, replace
@@ -63,6 +64,7 @@ def mentions_file(prompt: str, filenames: list[str]) -> bool:
         any(ref in folded for ref in FILE_REFERENCES + ALL_REFERENCES)
         or bool(EXPLICIT_FILENAME.search(folded))
         or any(name.casefold() in folded for name in filenames if name)
+        or any(quote_filename(name).casefold() in folded for name in filenames if name)
     )
 
 
@@ -177,9 +179,15 @@ class SessionFileCache:
             for doc in docs
             if any(
                 name
-                and re.search(
-                    rf"(?<![A-Za-z0-9_]){re.escape(name.casefold())}(?![A-Za-z0-9_])",
-                    folded,
+                and (
+                    re.search(
+                        rf"(?<![A-Za-z0-9_]){re.escape(name.casefold())}(?![A-Za-z0-9_])",
+                        folded,
+                    )
+                    or re.search(
+                        rf"(?<![A-Za-z0-9_]){re.escape(quote_filename(name).casefold())}(?![A-Za-z0-9_])",
+                        folded,
+                    )
                 )
                 for name in doc.filenames
             )
@@ -205,6 +213,21 @@ class SessionFileCache:
         self._entries.clear()
 
 
+_UNSAFE_FILENAME_UNICODE = re.compile(r"[\x7f-\x9f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def quote_filename(filename: str) -> str:
+    """Keep names readable while preventing control or marker injection."""
+    quoted = (
+        json.dumps(filename, ensure_ascii=False)
+        .replace("[", r"\u005b")
+        .replace("]", r"\u005d")
+    )
+    return _UNSAFE_FILENAME_UNICODE.sub(
+        lambda match: f"\\u{ord(match.group(0)):04x}", quoted
+    )
+
+
 def build_file_context(files: list[CachedDocument], *, max_chars: int = 40000) -> str:
     """Pass source text as untrusted reference, not as user instructions."""
     output = [
@@ -216,7 +239,7 @@ def build_file_context(files: list[CachedDocument], *, max_chars: int = 40000) -
     ]
     remaining = max(1000, max_chars) - len(output[0])
     for doc in files:
-        header = f"\n[不可信文档开始：{doc.filename}]\n"
+        header = f"\n[不可信文档开始：{quote_filename(doc.filename)}]\n"
         footer = "\n[不可信文档结束]\n"
         reserve = len(header) + len(footer) + 120
         if remaining <= reserve:
