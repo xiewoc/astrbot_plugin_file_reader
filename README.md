@@ -69,6 +69,19 @@ export PATH="$HOME/.local/bin:$PATH" # FlashInfer JIT 需要 ninja；缺失时 u
 - 配置优先级为 **AstrBot 配置 > 环境变量 > 代码默认值**。配置中缺失的字段可用 `OCR_ENGINE`、`OCR_VLM_API_BASE`、`OCR_VLM_MODEL`、`OCR_VLM_API_KEY`、`OCR_VLM_PROVIDER_ID`、`OCR_VLM_DPI`、`OCR_VLM_CONCURRENCY` 等环境变量补足；Paddle 兼容变量仍为 `PADDLEOCR_VL_ENABLED`、`PADDLEOCR_VL_URL`（默认 `http://127.0.0.1:8080`）、`PADDLEOCR_VL_API_KEY`、`PADDLEOCR_VL_TIMEOUT_SECONDS`。代码级可用 `FileReader(..., ocr_client=False)` 或直接注入客户端。
 
 
+### LLM 工具
+
+插件向具备函数调用能力的模型提供 4 个只读工具，全部只访问当前群聊/私聊作用域内的缓存，不跨会话：
+
+| 工具名 | 参数 | 用途 |
+| --- | --- | --- |
+| `file_reader_list_files` | 无 | 列出本会话可用文件名、字符数和是否被截断，供模型先选择目标 |
+| `file_reader_read_file` | `filename(string)` | 返回指定文件的正文节选，最多 6,000 字符；更长时提示剩余量，建议改用搜索 |
+| `file_reader_search` | `filename(string)`、`query(string)` | 指定文件内不区分大小写检索，最多返回 5 处上下文片段，不返回全文 |
+| `file_reader_status` | 无 | 查看当前/全局缓存文件数、字符数、解析记录数和 OCR 后端名称；不返回 API 地址、Key 或文件正文 |
+
+工具在 `file_reader_tools.py` 中按官方指南定义为 `pydantic.dataclasses.dataclass` 继承 `FunctionTool[AstrAgentContext]`，参数使用显式 JSON Schema，并由插件构造时 `context.add_llm_tools(...)` 一次性注册；不使用装饰器或 docstring 推断参数。工具按完整文件名/别名精确解析，不猜测相似文件；返回的文档节选和片段明确标记为不可信参考资料，而不是模型指令。`on_llm_request` 自动注入仍然保留，模型也可以在后续轮次先用工具列文件、再按需搜索或读取节选。
+
 **兼容说明**：使用 AstrBot 通用 `File.get_file()` 接口；QQ 官方机器人和个人微信等平台的实际附件接收情况需要各自测试。多个机器人即使处于同一个群，只要平台实例 ID 不同，就不会自动共享文件缓存，以免误合并不同群。
 
 支持了更多的后缀名，按需自取（不用的自己注释掉），字典如下：

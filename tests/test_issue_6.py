@@ -7,7 +7,11 @@ import sys
 import types
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, Generic, TypeVar
 from unittest.mock import patch
+
+from pydantic import Field
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 
 def load_plugin():
@@ -35,10 +39,19 @@ def load_plugin():
     def decorator(*args, **kwargs):
         return lambda function: function
 
+    _ToolContext = TypeVar("_ToolContext")
+
+    @pydantic_dataclass
+    class FunctionTool(Generic[_ToolContext]):
+        name: str
+        description: str
+        parameters: dict = Field(default_factory=dict)
+        handler: Any = None
+
     names = (
         "astrbot", "astrbot.api", "astrbot.api.star", "astrbot.api.event",
         "astrbot.api.filter", "astrbot.api.provider", "astrbot.api.all",
-        "astrbot.api.message_components", "astrbot.core", "astrbot.core.agent",
+        "astrbot.api.message_components", "astrbot.api.agents", "astrbot.core", "astrbot.core.agent",
         "astrbot.core.agent.message",
     )
     modules = {name: types.ModuleType(name) for name in names}
@@ -46,7 +59,7 @@ def load_plugin():
         modules[name].__path__ = []
     filters = modules["astrbot.api.filter"]
     filters.EventMessageType = SimpleNamespace(ALL=1)
-    for name in ("command", "regex", "event_message_type", "on_llm_request"):
+    for name in ("command", "regex", "event_message_type", "on_llm_request", "llm_tool"):
         setattr(filters, name, decorator)
     modules["astrbot.api.event"].filter = filters
     modules["astrbot.api.event"].AstrMessageEvent = type("AstrMessageEvent", (), {})
@@ -55,6 +68,10 @@ def load_plugin():
     modules["astrbot.api.star"].register = decorator
     modules["astrbot.api.provider"].ProviderRequest = type("ProviderRequest", (), {})
     modules["astrbot.api.message_components"].File = type("File", (), {})
+    modules["astrbot.api"].FunctionTool = FunctionTool
+    modules["astrbot.api"].ToolExecResult = str
+    modules["astrbot.api.agents"].AstrAgentContext = type("AstrAgentContext", (), {})
+    modules["astrbot.api.agents"].ContextWrapper = type("ContextWrapper", (), {})
     modules["astrbot.core.agent.message"].TextPart = TextPart
     modules["astrbot.api"].logger = SimpleNamespace(
         info=lambda *a, **kw: None, warning=lambda *a, **kw: None,

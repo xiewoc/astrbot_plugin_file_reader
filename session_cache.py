@@ -188,9 +188,28 @@ class SessionFileCache:
         self._entries[scope] = candidate
         return True
 
+    def stats(self, scope: str | None = None, *, now: float | None = None) -> dict[str, int]:
+        """Return metadata-only cache usage for diagnostics; never includes text."""
+        current = time.monotonic() if now is None else now
+        self.sweep(now=current)
+        if scope is not None:
+            docs = self._entries.get(scope, [])
+            return {"files": len(docs), "chars": sum(self._cost(doc) for doc in docs), "scopes": 1 if docs else 0}
+        all_docs = [doc for docs in self._entries.values() for doc in docs]
+        return {"files": len(all_docs), "chars": sum(self._cost(doc) for doc in all_docs), "scopes": len(self._entries)}
+
     def list(self, scope: str) -> list[CachedDocument]:
         self.sweep()
         return list(self._entries.get(scope, ()))
+
+    def resolve_named(self, scope: str, name: str) -> tuple[list[CachedDocument], bool]:
+        """Resolve an exact filename/alias for tool calls; unlike prompt matching, never guess."""
+        docs = self.list(scope)
+        target = (name or "").strip().strip('"').casefold()
+        if not target:
+            return [], False
+        matches = [doc for doc in docs if any(alias.casefold() == target for alias in doc.filenames)]
+        return matches, len(matches) > 1
 
     def choose(self, scope: str, prompt: str) -> tuple[list[CachedDocument], bool]:
         """Return (matching docs, ambiguous); never substitute an unrelated file."""

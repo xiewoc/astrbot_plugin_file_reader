@@ -10,6 +10,10 @@ import types
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, Generic, TypeVar
+
+from pydantic import Field
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 from unittest.mock import patch
 
 
@@ -74,6 +78,10 @@ def _load_plugin():
         def on_llm_request(*args):
             return lambda handler: handler
 
+        @staticmethod
+        def llm_tool(*args, **kwargs):
+            return lambda handler: handler
+
     class Star:
         def __init__(self, context):
             self.context = context
@@ -87,6 +95,15 @@ def _load_plugin():
             self.temporary = True
             return self
 
+    _ToolContext = TypeVar("_ToolContext")
+
+    @pydantic_dataclass
+    class FunctionTool(Generic[_ToolContext]):
+        name: str
+        description: str
+        parameters: dict = Field(default_factory=dict)
+        handler: Any = None
+
     pkg_names = [
         "astrbot",
         "astrbot.api",
@@ -95,6 +112,7 @@ def _load_plugin():
         "astrbot.api.provider",
         "astrbot.api.message_components",
         "astrbot.api.all",
+        "astrbot.api.agents",
         "astrbot.core",
         "astrbot.core.agent",
         "astrbot.core.agent.message",
@@ -109,6 +127,10 @@ def _load_plugin():
     modules["astrbot.api.star"].register = lambda *a, **kw: lambda cls: cls
     modules["astrbot.api.provider"].ProviderRequest = type("ProviderRequest", (), {})
     modules["astrbot.api.message_components"].File = FileSegment
+    modules["astrbot.api"].FunctionTool = FunctionTool
+    modules["astrbot.api"].ToolExecResult = str
+    modules["astrbot.api.agents"].AstrAgentContext = type("AstrAgentContext", (), {})
+    modules["astrbot.api.agents"].ContextWrapper = type("ContextWrapper", (), {})
     modules["astrbot.core.agent.message"].TextPart = TextPart
     modules["astrbot.api"].logger = SimpleNamespace(
         warning=lambda *a, **kw: None,
