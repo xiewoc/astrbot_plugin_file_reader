@@ -50,7 +50,7 @@ def _consume_future_exception(future: asyncio.Future) -> None:
 
 
 @register("astrbot_plugin_file_reader", "xiewoc",
-          "一个将文件内容传给llm的插件", "1.1.4",
+          "一个将文件内容传给llm的插件", "1.1.5",
           "https://github.com/xiewoc/astrbot_plugin_file_reader")
 class astrbot_plugin_file_reader(Star):
     """Read files on upload, but invoke the LLM only for file-related questions."""
