@@ -203,13 +203,18 @@ class SessionFileCache:
         return list(self._entries.get(scope, ()))
 
     def resolve_named(self, scope: str, name: str) -> tuple[list[CachedDocument], bool]:
-        """Resolve exact names first, then stable selectors; quoted display names are decoded."""
+        """Resolve complete bare reserved selectors first; otherwise match literal names/aliases.
+
+        Quoted display names from the file list are always literal names and never selector
+        fallbacks. To address a literal filename shaped like another document's selector,
+        pass its quoted display form; an unquoted complete ``#doc-...`` token is a selector.
+        """
         docs = self.list(scope)
         raw = (name or "").strip()
         if not raw:
             return [], False
         selector = raw.lower()
-        if re.fullmatch(r"#doc-(?:[0-9a-f]{64}|x[0-9a-f]+)", selector):
+        if re.fullmatch(r"#doc-(?:[0-9a-f]{64}|x[0-9a-f]*)", selector):
             # Selector-shaped unquoted input is always a selector, never a filename fallback.
             matches = [doc for doc in docs if document_selector(doc) == selector]
             return matches, len(matches) > 1
