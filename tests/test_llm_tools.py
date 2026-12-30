@@ -71,6 +71,11 @@ class LLMToolTests(unittest.TestCase):
             self.assertFalse(hasattr(tool, "llm_tool"))
         self.assertEqual(self.tools["file_reader_read_file"].parameters["required"], ["filename"])
         self.assertEqual(self.tools["file_reader_search"].parameters["required"], ["filename", "query"])
+        self.assertIn("必须从列表原样复制", self.tools["file_reader_list_files"].description)
+        for name in ("file_reader_read_file", "file_reader_search"):
+            description = self.tools[name].parameters["properties"]["filename"]["description"]
+            self.assertIn("原样复制的不透明选择器令牌", description)
+            self.assertIn("匿名文档令牌含缓存代次且仅当前代次有效", description)
 
     def test_list_files_returns_only_current_scope_metadata_and_selectors(self):
         result = self._call("file_reader_list_files")
