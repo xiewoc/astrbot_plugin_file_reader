@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import time
 from dataclasses import dataclass, replace
 
@@ -41,7 +42,7 @@ class CachedDocument:
     truncated: bool = False
     received_at: float = 0.0
     aliases: tuple[str, ...] = ()
-    identity: str = ""
+    anonymous_id: str = ""
 
     @property
     def filenames(self) -> tuple[str, ...]:
@@ -86,6 +87,9 @@ class SessionFileCache:
         self.max_scopes = max(1, max_scopes)
         self._entries: dict[str, list[CachedDocument]] = {}
         self._anonymous_identity_counter = 0
+        # Distinguishes anonymous document selectors across cache instances
+        # (for example after the plugin is recreated).
+        self._cache_generation_nonce = secrets.token_hex(16)
 
     @staticmethod
     def _cost(doc: CachedDocument) -> int:
@@ -123,7 +127,7 @@ class SessionFileCache:
         if not docs:
             return False
         for index, existing in enumerate(docs):
-            if (existing.identity or existing.digest) != digest:
+            if existing.anonymous_id or existing.digest != digest:
                 continue
             aliases = existing.aliases
             if filename != existing.filename and filename not in aliases:
@@ -161,11 +165,11 @@ class SessionFileCache:
             return False
 
         docs = self._entries.get(scope)
-        identity = digest
-        if not identity:
+        anonymous_id = ""
+        if not digest:
             self._anonymous_identity_counter += 1
-            identity = f"anonymous:{self._anonymous_identity_counter:016x}"
-        record = CachedDocument(filename, digest, text, current, truncated, arrival, identity=identity)
+            anonymous_id = f"{self._cache_generation_nonce}:{self._anonymous_identity_counter:016x}"
+        record = CachedDocument(filename, digest, text, current, truncated, arrival, anonymous_id=anonymous_id)
         if self._cost(record) > self.max_scope_chars:
             return False
         if docs is None and len(self._entries) >= self.max_scopes:
@@ -223,7 +227,7 @@ class SessionFileCache:
         if not raw:
             return [], False
         selector = raw.lower()
-        if re.fullmatch(r"#doc-(?:[0-9a-f]{64}|x[0-9a-f]*)", selector):
+        if re.fullmatch(r"#doc-(?:[0-9a-f]{64}|x[0-9a-f]*|a[0-9a-f]+)", selector):
             # Selector-shaped unquoted input is always a selector, never a filename fallback.
             matches = [doc for doc in docs if document_selector(doc) == selector]
             return matches, len(matches) > 1
@@ -287,10 +291,11 @@ _UNSAFE_FILENAME_UNICODE = re.compile(r"[\x7f-\x9f\u2028\u2029\u200e\u200f\u202a
 
 def document_selector(document: CachedDocument) -> str:
     """Injective stable selector from content identity; no hash truncation or collisions."""
-    identity = document.identity or document.digest
-    if not identity.startswith("anonymous:") and re.fullmatch(r"[0-9a-f]{64}", identity):
-        return f"#doc-{identity}"
-    return f"#doc-x{identity.encode('utf-8').hex()}"
+    if document.anonymous_id:
+        return f"#doc-a{document.anonymous_id.encode('utf-8').hex()}"
+    if re.fullmatch(r"[0-9a-f]{64}", document.digest):
+        return f"#doc-{document.digest}"
+    return f"#doc-x{document.digest.encode('utf-8').hex()}"
 
 
 def quote_filename(filename: str) -> str:
